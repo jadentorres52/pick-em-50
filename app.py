@@ -213,8 +213,10 @@ def verify_email(token):
     finally:
         conn.close()
 
-    flash("Email verified! You can now log in.")
-    return redirect("/login")
+    session["user_id"] = user_id
+    flash("Email verified! Welcome to Pick'em 50.")
+    return redirect("/games")
+
 
 
 
