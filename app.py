@@ -390,12 +390,15 @@ def forgot_password():
     if user:
         token = generate_token(user["id"], "password-reset")
         link = url_for("reset_password", token=token, _external=True)
-
+        conn = get_db_connection()
+        user = conn.execute("SELECT username FROM users WHERE email = %s", (email,)).fetchone()["username"]
         send_email(
             email,
-            "Reset your Pick'em 50 password",
+            "Reset your Pick'em 50 password\n",
+            f"if you need your username, it is: {user}"
             f"Click this link to reset your password:\n{link}\n\n"
             f"This link expires in 30 minutes."
+
         )
 
     flash("If that email is registered, a reset link has been sent.")
