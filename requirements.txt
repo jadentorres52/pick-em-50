@@ -3,4 +3,3 @@ requests
 gunicorn
 psycopg[binary]
 python-dotenv
-flask_mail

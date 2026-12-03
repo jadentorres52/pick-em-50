@@ -8,28 +8,31 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import requests 
 from datetime import datetime, timezone
 import helpers
-from flask_mail import Mail,Message
 from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 
 load_dotenv()
 app = Flask(__name__)
 app.secret_key = os.environ["CS_50_FINAL_KEY"]
-app.config["MAIL_SERVER"] = "smtp.gmail.com"
-app.config["MAIL_PORT"] = 587
-app.config["MAIL_USE_TLS"] = True
-app.config["MAIL_USE_SSL"] = False
-app.config["MAIL_USERNAME"] = os.environ["EMAIL"]
-app.config["MAIL_PASSWORD"] = os.environ["EMAIL_PASSWORD"]
-app.config["MAIL_DEFAULT_SENDER"] = os.environ["EMAIL"]
-mail = Mail(app)
+
+
 def send_email(recipient, subject, body):
-    message = Message(
-        subject=subject,
-        recipients=[recipient],
-        body=body
+    response = requests.post(
+        "https://api.resend.com/emails",
+        headers={
+            "Authorization": f"Bearer {os.environ['RESEND_KEY']}",
+            "Content-Type": "application/json"
+        },
+        json={
+            "from": "Pick'em 50 <noreply@pickem50.aclclouds.online>",
+            "to": [recipient],
+            "subject": subject,
+            "text": body
+        },
+        timeout=10
     )
 
-    mail.send(message)
+    response.raise_for_status()
+
 
 
 def generate_token(data, salt):
