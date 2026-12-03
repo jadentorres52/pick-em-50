@@ -115,6 +115,7 @@ def login():
             return redirect("/login")
         if check_password_hash(user['password_hash'], password):
             session["user_id"] = user['id']
+            session["username"] = user["username"]
             conn.close()
             return redirect('/')
         else:
@@ -205,15 +206,13 @@ def verify_email(token):
     conn = get_db_connection()
 
     try:
-        conn.execute(
-            "UPDATE users SET verified = TRUE WHERE id = %s",
-            (user_id,)
-        )
+        users = conn.execute("UPDATE users SET verified = TRUE WHERE id = %s RETURNING username",(user_id,)).fetchone()
         conn.commit()
     finally:
         conn.close()
 
     session["user_id"] = user_id
+    session["username"] = user["username"]
     flash("Email verified! Welcome to Pick'em 50.")
     return redirect("/games")
 
@@ -284,8 +283,9 @@ def games():
         picks = conn.execute("SELECT game_id, picked_team FROM PICKS WHERE user_id = %s", (session["user_id"],)).fetchall()
     finally:
         conn.close()
+        
     user_picks = {pick["game_id"]: pick["picked_team"] for pick in picks}
-    return render_template("games.html",games=games,week=week,season=season,user_picks=user_picks)
+    return render_template("games.html",games=games,week=week,season=season,user_picks=user_picks,username=session["username"])
 
     
 @app.route("/pick", methods = ["POST"])
