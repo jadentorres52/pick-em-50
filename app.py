@@ -1,18 +1,49 @@
 import psycopg
 from psycopg.rows import dict_row
 from dotenv import load_dotenv
-from flask import Flask, jsonify, abort, render_template, redirect, request, session, flash
+from flask import Flask, jsonify, abort, render_template, redirect, request, session, flash, url_for
 import os 
 from functools import wraps 
 from werkzeug.security import generate_password_hash, check_password_hash
 import requests 
 from datetime import datetime, timezone
 import helpers
+from flask_mail import Mail,Message
+from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 
 load_dotenv()
 app = Flask(__name__)
 app.secret_key = os.environ["CS_50_FINAL_KEY"]
+app.config["MAIL_SERVER"] = "smtp.gmail.com"
+app.config["MAIL_PORT"] = 587
+app.config["MAIL_USE_TLS"] = True
+app.config["MAIL_USE_SSL"] = False
+app.config["MAIL_USERNAME"] = os.environ["EMAIL"]
+app.config["MAIL_PASSWORD"] = os.environ["EMAIL_PASSWORD"]
+app.config["MAIL_DEFAULT_SENDER"] = os.environ["EMAIL"]
+mail = Mail(app)
+def send_email(recipient, subject, body):
+    message = Message(
+        subject=subject,
+        recipients=[recipient],
+        body=body
+    )
 
+    mail.send(message)
+
+
+def generate_token(data, salt):
+    serializer = URLSafeTimedSerializer(app.secret_key)
+    return serializer.dumps(data, salt=salt)
+
+
+def verify_token(token, salt, max_age):
+    serializer = URLSafeTimedSerializer(app.secret_key)
+
+    try:
+        return serializer.loads(token, salt=salt, max_age=max_age)
+    except (SignatureExpired, BadSignature):
+        return None
 
 
 def get_db_connection():
@@ -69,12 +100,16 @@ def login():
             return redirect("/login")
 
         conn = get_db_connection()
-        user = conn.execute("SELECT id, username, password_hash FROM users WHERE username = %s", (username,)).fetchone()
+        user = conn.execute("SELECT id, username, password_hash, verified FROM users WHERE username = %s",(username,)).fetchone()        
         if not user:
             flash("Username does not exist. Did you mean to register?")
             conn.close()
             return redirect("/login")
 
+        if not user["verified"]:
+            flash("Please verify your email before logging in.")
+            conn.close()
+            return redirect("/login")
         if check_password_hash(user['password_hash'], password):
             session["user_id"] = user['id']
             conn.close()
@@ -95,56 +130,90 @@ def logout():
 def register():
     if session.get("user_id"):
         return redirect("/")
-    if request.method in ("GET", "HEAD"):
+
+    if request.method == "GET":
         return render_template("register.html")
-    else:       
-        username = request.form.get("username")
-        password = request.form.get("password")
-        confirmation = request.form.get("confirmation")
 
-        if not username:
-            flash("Username entered is invalid.")
+    username = request.form.get("username")
+    email = request.form.get("email", "").strip().lower()
+    password = request.form.get("password")
+    confirmation = request.form.get("confirmation")
+
+    if not username or not email:
+        flash("Username and email are required.")
+        return redirect("/register")
+
+    if not password:
+        flash("Password is required.")
+        return redirect("/register")
+
+    if password != confirmation:
+        flash("Passwords do not match.")
+        return redirect("/register")
+
+    conn = get_db_connection()
+
+    try:
+        user = conn.execute(
+            "SELECT id FROM users WHERE username = %s OR email = %s",
+            (username, email)
+        ).fetchone()
+
+        if user:
+            flash("Username or email already exists.")
             return redirect("/register")
 
-        if not password:
-            flash("Password entered is invalid.")
-            return redirect("/register")
+        password_hash = generate_password_hash(password)
 
-        if not confirmation or password != confirmation:
-            flash("Password and confirmation do not match!")
-            return redirect("/register")
+        user = conn.execute("INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s) RETURNING id",(username, email, password_hash)).fetchone()
 
-        conn = get_db_connection()
+        conn.commit()
 
-        try:
-            user = conn.execute(
-                "SELECT id FROM users WHERE username = %s",
-                (username,)
-            ).fetchone()
+        token = generate_token(user["id"], "email-verification")
+        link = url_for("verify_email", token=token, _external=True)
 
-            if user:
-                flash("Username already exists.")
-                return redirect("/register")
+        send_email(
+            email,
+            "Verify your Pick'em 50 account",
+            f"Welcome to Pick'em 50!\n\n"
+            f"Click this link to verify your email:\n{link}\n\n"
+            f"This link expires in 10 minutes."
+        )
 
-            password_hash = generate_password_hash(password)
+        flash("Account created! Check your email to verify your account. Link expires in 10 minutes")
+        return redirect("/login")
 
-            user = conn.execute(
-                """
-                INSERT INTO users (username, password_hash)
-                VALUES (%s, %s)
-                RETURNING id
-                """,
-                (username, password_hash)
-            ).fetchone()
+    finally:
+        conn.close()
 
-            conn.commit()
+@app.route("/verify/<token>")
+def verify_email(token):
 
-            session["user_id"] = user["id"]
+    user_id = verify_token(
+        token,
+        "email-verification",
+        600
+    )
 
-            return redirect("/")
+    if user_id is None:
+        flash("Verification link is invalid or expired.")
+        return redirect("/login")
 
-        finally:
-            conn.close()
+    conn = get_db_connection()
+
+    try:
+        conn.execute(
+            "UPDATE users SET verified = TRUE WHERE id = %s",
+            (user_id,)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    flash("Email verified! You can now log in.")
+    return redirect("/login")
+
+
 
 @app.route("/games")
 @login_required
@@ -264,8 +333,70 @@ def pick():
         conn.close()
 
     return jsonify({"success": True}), 200
+@app.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
 
+    user_id = verify_token(
+        token,
+        "password-reset",
+        1800
+    )
 
+    if user_id is None:
+        flash("Password reset link is invalid or expired.")
+        return redirect("/forgot-password")
+
+    if request.method == "GET":
+        return render_template("reset_password.html")
+
+    password = request.form.get("password")
+    confirmation = request.form.get("confirmation")
+
+    if not password or password != confirmation:
+        flash("Passwords do not match.")
+        return redirect(request.url)
+
+    password_hash = generate_password_hash(password)
+
+    conn = get_db_connection()
+
+    try:
+        conn.execute("UPDATE users SET password_hash = %s WHERE id = %s",(password_hash, user_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+    flash("Password successfully reset. You can now log in.")
+    return redirect("/login")
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+
+    if request.method == "GET":
+        return render_template("forgot_password.html")
+
+    email = request.form.get("email", "").strip().lower()
+
+    conn = get_db_connection()
+
+    try:
+        user = conn.execute("SELECT id, email FROM users WHERE email = %s AND verified = TRUE",(email,)).fetchone()
+    finally:
+        conn.close()
+
+    if user:
+        token = generate_token(user["id"], "password-reset")
+        link = url_for("reset_password", token=token, _external=True)
+
+        send_email(
+            email,
+            "Reset your Pick'em 50 password",
+            f"Click this link to reset your password:\n{link}\n\n"
+            f"This link expires in 30 minutes."
+        )
+
+    flash("If that email is registered, a reset link has been sent.")
+    return redirect("/login")
 
 @app.route("/community-picks")
 @login_required
@@ -285,14 +416,7 @@ def community_picks():
             "SELECT id, username FROM users ORDER BY username"
         ).fetchall()
 
-        picks = conn.execute(
-            """
-            SELECT user_id, game_id, picked_team
-            FROM picks
-            WHERE game_id = ANY(%s)
-            """,
-            (game_ids,)
-        ).fetchall()
+        picks = conn.execute("SELECT user_id, game_id, picked_team FROM picks WHERE game_id = ANY(%s)",(game_ids,)).fetchall()
 
     finally:
         conn.close()
@@ -379,12 +503,7 @@ def leaderboard_results():
     conn = get_db_connection()
 
     try:
-        picks = conn.execute(
-            """
-            SELECT id, game_id, picked_team
-            FROM picks
-            """
-        ).fetchall()
+        picks = conn.execute("SELECT id, game_id, picked_team FROM picks").fetchall()
 
         # Grade completed games
         for pick in picks:
@@ -404,14 +523,7 @@ def leaderboard_results():
                 if winner is not None:
                     correct = str(pick["picked_team"]) == str(winner["id"])
 
-                    conn.execute(
-                        """
-                        UPDATE picks
-                        SET correct = %s
-                        WHERE id = %s
-                        """,
-                        (correct, pick["id"])
-                    )
+                    conn.execute("UPDATE picks SET correct = %s WHERE id = %s",(correct, pick["id"]))
 
         conn.commit()
 
@@ -438,6 +550,9 @@ def leaderboard_results():
         "leaderboard.html",
         leaderboard=leaderboard_data
     )
+    
+
+
 init_db()
 
 if __name__ == "__main__":

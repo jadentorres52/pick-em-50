@@ -1,7 +1,6 @@
 import requests
 from datetime import datetime, timezone
 
-
 ESPN_SCOREBOARD_URL = (
     "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
 )
@@ -51,3 +50,4 @@ def is_game_locked(event, now=None):
     )
 
     return now >= kickoff
+
