@@ -285,6 +285,7 @@ def games():
     finally:
         conn.close()
     user_picks = {pick["game_id"]: pick["picked_team"] for pick in picks}
+    user = conn.execute("SELECT username FROM users WHERE id = %s",(session["user_id"],)).fetchone()
     return render_template("games.html",games=games,week=week,season=season,user_picks=user_picks)
 
     
