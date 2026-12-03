@@ -283,10 +283,12 @@ def games():
     try:
         picks = conn.execute("SELECT game_id, picked_team FROM PICKS WHERE user_id = %s", (session["user_id"],)).fetchall()
     finally:
+        user = conn.execute("SELECT username FROM users WHERE id = %s",(session["user_id"],)).fetchone()["username"]
         conn.close()
+
     user_picks = {pick["game_id"]: pick["picked_team"] for pick in picks}
-    user = conn.execute("SELECT username FROM users WHERE id = %s",(session["user_id"],)).fetchone()
-    return render_template("games.html",games=games,week=week,season=season,user_picks=user_picks)
+    
+    return render_template("games.html",games=games,week=week,season=season,user_picks=user_picks,username=user)
 
     
 @app.route("/pick", methods = ["POST"])
