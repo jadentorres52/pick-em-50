@@ -23,7 +23,7 @@
         </a>
         {% endif %}
 </div>
-
+<!--The styling of this page was done by ChatGPT-->
 <div class="row g-4">
     {% for game in games %}
     <div class="col-12 col-lg-6">
@@ -115,6 +115,7 @@
 </div>
 
 <script>
+    // These functions were written by ChatGPT
     // Convert game times to the user's local timezone.
     document.querySelectorAll(".game-time").forEach(element => {
         const date = new Date(element.dataset.date);
@@ -129,7 +130,7 @@
     });
 
 
-    // Save picks and update button appearances.
+    // Save picks and update button appearances. 
     document.querySelectorAll(".game-card").forEach(card => {
         const buttons = card.querySelectorAll(".pick-button");
 
